@@ -326,6 +326,7 @@ views.settings = async () => {
         <div class="g3">${f('delivery_inside', 'Inside Dhaka (৳)', 'inputmode="numeric"')}${f('delivery_outside', 'Outside Dhaka (৳)', 'inputmode="numeric"')}${f('free_delivery_over', 'Free delivery over (৳)', 'inputmode="numeric"', '0 = off')}</div>
         <h2 style="font-size:16px;margin-top:6px">Store info</h2>
         ${f('announcement', 'Top banner text', '', 'leave empty to hide')}
+        ${f('parcel_id', 'Parcel ID on invoices', 'autocomplete="off" placeholder="WZNSFDO3"', 'printed under the logo on every invoice, unless the order has its own')}
         <div class="g2">${f('contact_phone', 'Contact phone')}${f('contact_email', 'Contact email', 'type="email"')}</div>
         <div class="g2">${f('whatsapp', 'WhatsApp number', 'placeholder="01XXXXXXXXX"', 'shows the chat button')}${f('facebook_url', 'Facebook page link', 'placeholder="https://facebook.com/…"')}</div>
         <h2 style="font-size:16px;margin-top:6px">Payment</h2>

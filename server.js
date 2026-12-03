@@ -519,7 +519,7 @@ route('GET', /^\/api\/admin\/invoices$/, async (req, m, url) => {
   const byId = new Map(rows.map((o) => [o.id, o]));
   const s = await getSettings();
   return {
-    store: { phone: s.contact_phone, email: s.contact_email, whatsapp: s.whatsapp, facebook: s.facebook_url },
+    store: { parcel_id: s.parcel_id, phone: s.contact_phone, email: s.contact_email, whatsapp: s.whatsapp, facebook: s.facebook_url },
     orders: ids.map((id) => byId.get(id)).filter(Boolean),
   };
 }, A);
@@ -620,7 +620,7 @@ route('POST', /^\/api\/admin\/upload$/, async (req) => {
   return { path: `/uploads/${name}` };
 }, A);
 
-const SETTING_KEYS = ['delivery_inside', 'delivery_outside', 'free_delivery_over', 'announcement', 'whatsapp', 'contact_phone', 'contact_email', 'bkash_number', 'nagad_number', 'facebook_url', 'cod_enabled'];
+const SETTING_KEYS = ['delivery_inside', 'delivery_outside', 'free_delivery_over', 'announcement', 'whatsapp', 'contact_phone', 'contact_email', 'bkash_number', 'nagad_number', 'facebook_url', 'cod_enabled', 'parcel_id'];
 route('GET', /^\/api\/admin\/settings$/, async () => getSettings(), A);
 route('PUT', /^\/api\/admin\/settings$/, async (req) => {
   const b = await readBody(req);

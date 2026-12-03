@@ -42,7 +42,7 @@ function slip(o, store) {
   return `<section class="slip${items.length > 3 ? ' tight' : ''}">
     <div class="top">
       <div class="brandcol"><div class="brand"><img src="${LOGO}" alt="ANSORION" width="87" height="40"><small>Essentials, aligned.<br>ansorion.vercel.app${contact ? '<br>' + contact : ''}</small></div>
-        <div class="parcel">Parcel ID: ${o.parcel_id ? `<b>${esc(o.parcel_id)}</b>` : '<span class="blank-line"></span>'}</div></div>
+        <div class="parcel">Parcel ID: ${o.parcel_id || store.parcel_id ? `<b>${esc(o.parcel_id || store.parcel_id)}</b>` : '<span class="blank-line"></span>'}</div></div>
       <div class="inv"><h2>INVOICE</h2><div class="no">${esc(o.order_no)}</div><div class="dt">${date(o.created_at)}</div></div>
     </div>
     <div class="mid">
