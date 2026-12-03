@@ -426,15 +426,34 @@ async function initCheckout() {
   $('#zIn').textContent = tk(s.delivery_inside); $('#zOut').textContent = tk(s.delivery_outside);
   const sub = items.reduce((a, i) => a + i.price * i.qty, 0);
   const free = s.free_delivery_over > 0 && sub >= s.free_delivery_over;
+  const delFor = () => { const z = form.zone.value; return !z ? null : free ? 0 : z === 'inside' ? s.delivery_inside : s.delivery_outside; };
+  // Cash on delivery can be switched off in Admin > Settings: then the delivery charge is paid first.
+  // With free delivery there is nothing to pay first, so cash on delivery stays available.
+  const advance = () => s.cod_enabled === false && delFor() !== 0;
+  function payMode() {
+    const adv = advance(); const del = delFor();
+    $('#codChoice').hidden = adv;
+    if (adv && form.method.value === 'cod') form.method.value = 'bkash';
+    if (!adv && !form.method.value) form.method.value = 'cod';
+    $('#advNotice').hidden = !adv;
+    const amt = del === null ? `(${tk(s.delivery_inside)}–${tk(s.delivery_outside)})` : `(${tk(del)})`;
+    $$('[data-adv-amt]').forEach((e) => (e.textContent = amt));
+    $('#payAmt').hidden = !adv;
+    if (adv && del !== null) { $('#amtDel').textContent = `Send ${tk(del)} now, pay ${tk(sub)} on delivery`; $('#amtFull').textContent = `Send ${tk(sub + del)} now, nothing to pay on delivery`; }
+    if (adv && del === null) { $('#amtDel').textContent = 'Choose your delivery area above to see the amount'; $('#amtFull').textContent = 'Nothing to pay on delivery'; }
+  }
   function summary() {
-    const zone = form.zone.value;
-    const del = !zone ? null : free ? 0 : zone === 'inside' ? s.delivery_inside : s.delivery_outside;
+    payMode();
+    const del = delFor();
+    const adv = advance() && form.method.value !== 'cod';
+    const now = del === null ? null : !adv ? (form.method.value === 'cod' ? 0 : sub + del) : form.pay_amount.value === 'full' ? sub + del : del;
     $('#coSummary').innerHTML = `<h3>Your order</h3>
       <div class="sum-items">${items.map((it) => `<div class="sum-item"><div class="ci"><img class="${imgCls(it.image)}" src="${esc(it.image)}" alt=""></div>
         <div><b style="font-weight:700">${esc(it.name)}</b><div style="color:var(--muted)">${esc(it.color)} · ${esc(it.size)} × ${it.qty}</div></div><b>${tk(it.price * it.qty)}</b></div>`).join('')}</div>
       <div class="srow"><span>Subtotal</span><b>${tk(sub)}</b></div>
       <div class="srow"><span>Delivery</span><b>${del === null ? 'Choose area' : del === 0 ? 'Free' : tk(del)}</b></div>
       <div class="srow total"><span>Total</span><b>${tk(sub + (del || 0))}</b></div>
+      ${now !== null && now > 0 && now < sub + del ? `<div class="srow"><span>Pay now (bKash/Nagad)</span><b>${tk(now)}</b></div><div class="srow"><span>Pay on delivery</span><b>${tk(sub + del - now)}</b></div>` : ''}
       <button class="btn block" type="submit" form="coForm" id="placeBtn">Place order${del === null ? '' : ' · ' + tk(sub + del)}</button>
       <p style="color:var(--muted);font-size:12.5px">We'll call to confirm your order before it ships.</p>`;
   }
@@ -443,16 +462,18 @@ async function initCheckout() {
     if (m === 'cod' || !m) { box.hidden = true; return; }
     const num = m === 'bkash' ? s.bkash_number : s.nagad_number; const name = m === 'bkash' ? 'bKash' : 'Nagad';
     box.hidden = false;
-    $('#payText').innerHTML = num ? `Send the total to our ${name} number <b>${esc(num)}</b> using <b>Send Money</b>, then enter the transaction ID below.` : `Pay by ${name}, then enter the transaction ID below. We'll share our ${name} number when we call to confirm.`;
+    const del = delFor();
+    const what = !advance() ? 'the total' : del === null ? 'the amount' : form.pay_amount.value === 'full' ? `<b>${tk(sub + del)}</b>` : `the delivery charge <b>${tk(del)}</b>`;
+    $('#payText').innerHTML = num ? `Send ${what} to our ${name} number <b>${esc(num)}</b> using <b>Send Money</b>, then enter the transaction ID below.` : `Pay ${what} by ${name}, then enter the transaction ID below. We'll share our ${name} number when we call to confirm.`;
   }
-  form.addEventListener('change', (e) => { if (e.target.name === 'zone') summary(); if (e.target.name === 'method') payHelp(); });
+  form.addEventListener('change', (e) => { if (['zone', 'method', 'pay_amount'].includes(e.target.name)) { summary(); payHelp(); } });
   summary(); payHelp();
   // Logged-in customers get their details filled in; others get a nudge to log in.
   api('/api/account/me').then((r) => {
     if (r.loggedIn) {
       const c = r.customer;
       for (const k of ['name', 'phone', 'email', 'address', 'city']) if (form[k] && !form[k].value && c[k]) form[k].value = c[k];
-      if (/dhaka/i.test(c.city || '') && !form.zone.value) { form.zone.value = 'inside'; summary(); }
+      if (/dhaka/i.test(c.city || '') && !form.zone.value) { form.zone.value = 'inside'; summary(); payHelp(); }
       form.insertAdjacentHTML('afterbegin', `<p class="co-acc">Ordering as <b>${esc(c.name)}</b>. This order will be saved to <a href="/account">your account</a>.</p>`);
     } else {
       form.insertAdjacentHTML('afterbegin', `<p class="co-acc">Have an account? <a href="/account?next=/checkout">Log in</a> to fill in your details and keep track of this order.</p>`);
@@ -465,7 +486,7 @@ async function initCheckout() {
     const f = new FormData(form);
     const body = {
       customer: { name: f.get('name'), phone: f.get('phone'), email: f.get('email'), address: f.get('address'), city: f.get('city'), zone: f.get('zone'), note: f.get('note') },
-      payment: { method: f.get('method'), ref: f.get('payment_ref') },
+      payment: { method: f.get('method'), ref: f.get('payment_ref'), amount: f.get('pay_amount') || 'delivery' },
       items: cart.all().map((i) => ({ productId: i.id, size: i.size, qty: i.qty })),
     };
     try {
@@ -487,7 +508,8 @@ function initSuccess() {
   $('#orderNo').textContent = no;
   if (last && last.order_no === no) {
     $('#successItems').innerHTML = last.items.map((it) => `<div class="sum-item"><div class="ci"><img class="${imgCls(it.image)}" src="${esc(it.image)}" alt=""></div><div><b style="font-weight:700">${esc(it.name)}</b><div style="color:var(--muted)">${esc(it.color)} · ${esc(it.size)} × ${it.qty}</div></div><b>${tk(it.price * it.qty)}</b></div>`).join('')
-      + `<div class="srow"><span>Delivery</span><b>${last.delivery_charge ? tk(last.delivery_charge) : 'Free'}</b></div><div class="srow total"><span>Total · ${esc(last.payment_method)}</span><b>${tk(last.total)}</b></div>`;
+      + `<div class="srow"><span>Delivery</span><b>${last.delivery_charge ? tk(last.delivery_charge) : 'Free'}</b></div><div class="srow total"><span>Total · ${esc(last.payment_method)}</span><b>${tk(last.total)}</b></div>`
+      + (last.paid_amount > 0 && last.due > 0 ? `<div class="srow"><span class="paid-line">Sent in advance</span><b>${tk(last.paid_amount)}</b></div><div class="srow"><span>Pay on delivery</span><b>${tk(last.due)}</b></div>` : '');
     $('#trackLink').href = `/info?order_no=${encodeURIComponent(no)}&phone=${encodeURIComponent(last.phone)}#track`;
   }
 }
@@ -521,7 +543,8 @@ function initInfo() {
         `<div class="steps-track">${order.map((x, n) => `<div class="${n <= at ? 'done' : ''}">${x}</div>`).join('')}</div>`}
         <div class="sum-items">${o.items.map((it) => `<div class="sum-item"><div class="ci"><img class="${imgCls(it.image)}" src="${esc(it.image)}" alt=""></div><div><b style="font-weight:700">${esc(it.name)}</b><div style="color:var(--muted)">Size ${esc(it.size)} × ${it.qty}</div></div><b>${tk(it.line_total)}</b></div>`).join('')}</div>
         <div class="srow total"><span>Total · ${esc(o.payment_method)}</span><b>${tk(o.total)}</b></div>
-        <p style="color:var(--muted);font-size:13px">Placed ${new Date(o.created_at.replace(' ', 'T') + 'Z').toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' })} · Delivering to ${esc(o.city)}</p>`;
+        ${payLines(o)}
+        <p style="color:var(--muted);font-size:13px">${o.parcel_id ? `Parcel ID <b style="color:var(--ink)">${esc(o.parcel_id)}</b> · ` : ''}Placed ${new Date(o.created_at.replace(' ', 'T') + 'Z').toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' })} · Delivering to ${esc(o.city)}</p>`;
     } catch (err) { out.innerHTML = `<div class="form-msg bad">${esc(err.message)}</div>`; }
   }
   tf.addEventListener('submit', (e) => { e.preventDefault(); track(tf.order_no.value.trim(), tf.phone.value.trim()); });
@@ -529,6 +552,11 @@ function initInfo() {
   bindSimpleForm($('#contactForm'), '/api/messages', 'Message sent. We usually reply within a day.');
 }
 
+
+// "Paid in advance / Pay on delivery" lines for an order that was partly paid first.
+const payLines = (o) => (o.paid_amount > 0 && o.paid_amount < o.total
+  ? `<div class="srow"><span class="paid-line">Paid in advance</span><b>${tk(o.paid_amount)}</b></div><div class="srow"><span>Pay on delivery</span><b>${tk(o.total - o.paid_amount)}</b></div>`
+  : '');
 
 /* ---------- customer account ---------- */
 const fmtDate = (s) => new Date(String(s).replace(' ', 'T') + 'Z').toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' });
@@ -556,6 +584,8 @@ function orderCard(o) {
     <div class="sum-items">${o.items.map((it) => `<div class="sum-item"><div class="ci"><img class="${imgCls(it.image)}" src="${esc(it.image)}" alt=""></div><div><b style="font-weight:700">${esc(it.name)}</b><div style="color:var(--muted)">Size ${esc(it.size)} × ${it.qty}</div></div><b>${tk(it.line_total)}</b></div>`).join('')}</div>
     <div class="srow"><span>Delivery to ${esc(o.city)}</span><b>${o.delivery_charge ? tk(o.delivery_charge) : 'Free'}</b></div>
     <div class="srow total"><span>Total</span><b>${tk(o.total)}</b></div>
+    ${payLines(o)}
+    ${o.parcel_id ? `<p style="color:var(--muted);font-size:13px">Parcel ID <b style="color:var(--ink)">${esc(o.parcel_id)}</b></p>` : ''}
   </article>`;
 }
 async function initAccount() {

@@ -216,6 +216,7 @@ route('GET', /^\/api\/settings$/, async () => {
     free_delivery_over: int(s.free_delivery_over), announcement: s.announcement, whatsapp: s.whatsapp,
     contact_phone: s.contact_phone, contact_email: s.contact_email, bkash_number: s.bkash_number,
     nagad_number: s.nagad_number, facebook_url: s.facebook_url,
+    cod_enabled: s.cod_enabled !== '0',
   };
 });
 
@@ -290,12 +291,19 @@ route('POST', /^\/api\/orders$/, async (req) => {
   const freeOver = int(s.free_delivery_over) || 0;
   const delivery = freeOver > 0 && subtotal >= freeOver ? 0 : int(zone === 'inside' ? s.delivery_inside : s.delivery_outside) || 0;
   const total = subtotal + delivery;
+  // Cash on delivery can be switched off in Admin > Settings. Then the delivery charge (or the full amount)
+  // must be sent by bKash/Nagad to confirm the order. With free delivery there is nothing to pay first.
+  const codOn = s.cod_enabled !== '0' || delivery === 0;
+  if (method === 'cod' && !codOn) {
+    throw invalid({ payment: `Cash on delivery is off. Send the delivery charge (৳${delivery}) by bKash or Nagad to confirm your order.` });
+  }
+  const paid = method === 'cod' ? 0 : codOn || body.payment?.amount === 'full' ? total : delivery;
   const orderNo = await newOrderNo();
 
   await db.tx(async (t) => {
-    const r = await t.get(`INSERT INTO orders (order_no, customer_id, customer_name, phone, email, address, city, zone, note, payment_method, payment_ref, subtotal, delivery_charge, total)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
-      [orderNo, me ? me.id : null, name, phone, email, address, city, zone, str(c.note, 500), methods[method], method === 'cod' ? '' : ref, subtotal, delivery, total]);
+    const r = await t.get(`INSERT INTO orders (order_no, customer_id, customer_name, phone, email, address, city, zone, note, payment_method, payment_ref, subtotal, delivery_charge, total, paid_amount)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
+      [orderNo, me ? me.id : null, name, phone, email, address, city, zone, str(c.note, 500), methods[method], method === 'cod' ? '' : ref, subtotal, delivery, total, paid]);
     for (const l of lines) {
       const label = l.p.color_name ? `${l.p.name} - ${l.p.color_name}` : l.p.name;
       await t.run('INSERT INTO order_items (order_id, product_id, name, size, qty, unit_price, line_total, image) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
@@ -308,7 +316,7 @@ route('POST', /^\/api\/orders$/, async (req) => {
   if (me && (!me.address || !me.city)) {
     await db.run('UPDATE customers SET address = ?, city = ? WHERE id = ?', [me.address || address, me.city || city, me.id]);
   }
-  return { order_no: orderNo, subtotal, delivery_charge: delivery, total, payment_method: methods[method] };
+  return { order_no: orderNo, subtotal, delivery_charge: delivery, total, payment_method: methods[method], paid_amount: paid, due: total - paid };
 });
 
 route('GET', /^\/api\/orders\/track$/, async (req, m, url) => {
@@ -318,7 +326,8 @@ route('GET', /^\/api\/orders\/track$/, async (req, m, url) => {
   if (!o) throw new HttpError(404, 'We could not find an order with that number and phone. Check both and try again.');
   const items = await db.all('SELECT name, size, qty, line_total, image FROM order_items WHERE order_id = ? ORDER BY id', [o.id]);
   return { order_no: o.order_no, status: o.status, created_at: o.created_at, updated_at: o.updated_at, total: o.total,
-    delivery_charge: o.delivery_charge, payment_method: o.payment_method, customer_name: o.customer_name, city: o.city, items };
+    delivery_charge: o.delivery_charge, payment_method: o.payment_method, customer_name: o.customer_name, city: o.city, items,
+    paid_amount: o.paid_amount, parcel_id: o.parcel_id };
 });
 
 // Wholesale is switched off on the website for now (the form and page were removed).
@@ -398,7 +407,7 @@ route('GET', /^\/api\/account\/orders$/, async (req) => {
   const me = await currentCustomer(req);
   if (!me) throw new HttpError(401, 'Please log in to see your orders.');
   const orders = await db.all(`SELECT id, order_no, status, created_at, updated_at, subtotal, delivery_charge, total, payment_method,
-    customer_name, phone, address, city, zone FROM orders WHERE customer_id = ? ORDER BY id DESC LIMIT 100`, [me.id]);
+    customer_name, phone, address, city, zone, paid_amount, parcel_id FROM orders WHERE customer_id = ? ORDER BY id DESC LIMIT 100`, [me.id]);
   await attachItems(orders);
   return orders.map(({ id, ...o }) => ({ ...o, items: o.items.map(({ order_id, ...i }) => i) }));
 });
@@ -488,7 +497,7 @@ route('GET', /^\/api\/admin\/orders\.csv$/, async (req, m, url, res) => {
   const { where, args } = orderQuery(url);
   const rows = await attachItems(await db.all(`SELECT o.* FROM orders o ${where} ORDER BY o.id DESC`, args), 'order_id, name, size, qty');
   for (const r of rows) r.items = itemSummary(r.items, '; ');
-  const cols = ['order_no', 'created_at', 'status', 'customer_name', 'phone', 'email', 'address', 'city', 'zone', 'items', 'subtotal', 'delivery_charge', 'total', 'payment_method', 'payment_ref', 'note'];
+  const cols = ['order_no', 'created_at', 'status', 'customer_name', 'phone', 'email', 'address', 'city', 'zone', 'items', 'subtotal', 'delivery_charge', 'total', 'paid_amount', 'payment_method', 'payment_ref', 'parcel_id', 'note'];
   const esc = (v) => { const s = String(v ?? ''); return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
   const csv = '﻿' + [cols.join(','), ...rows.map((r) => cols.map((c) => esc(r[c])).join(','))].join('\r\n');
   send(res, 200, csv, { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': `attachment; filename="ansorion-orders-${new Date().toISOString().slice(0, 10)}.csv"` });
@@ -521,6 +530,9 @@ route('PATCH', /^\/api\/admin\/orders\/(\d+)$/, async (req, m) => {
   const status = b.status !== undefined ? b.status : o.status;
   if (!STATUSES.includes(status)) throw new HttpError(422, 'Unknown status.');
   const note = b.admin_note !== undefined ? str(b.admin_note, 1000) : o.admin_note;
+  const parcel = b.parcel_id !== undefined ? str(b.parcel_id, 40) : o.parcel_id || '';
+  const paidIn = b.paid_amount === undefined || b.paid_amount === '' ? o.paid_amount : int(b.paid_amount);
+  if (!(paidIn >= 0 && paidIn <= o.total)) throw invalid({ paid_amount: `Enter an amount from 0 to ${o.total}.` });
   await db.tx(async (t) => {
     // Cancelling puts the items back in stock; reopening a cancelled order takes them out again.
     if (status !== o.status && (status === 'Cancelled' || o.status === 'Cancelled')) {
@@ -530,7 +542,7 @@ route('PATCH', /^\/api\/admin\/orders\/(\d+)$/, async (req, m) => {
         if (it.product_id) await t.run('UPDATE products SET stock = CASE WHEN stock + ? < 0 THEN 0 ELSE stock + ? END WHERE id = ?', [d, d, it.product_id]);
       }
     }
-    await t.run('UPDATE orders SET status = ?, admin_note = ?, updated_at = ? WHERE id = ?', [status, note, nowText(), o.id]);
+    await t.run('UPDATE orders SET status = ?, admin_note = ?, parcel_id = ?, paid_amount = ?, updated_at = ? WHERE id = ?', [status, note, parcel, paidIn, nowText(), o.id]);
   });
   return { ok: true };
 }, A);
@@ -608,7 +620,7 @@ route('POST', /^\/api\/admin\/upload$/, async (req) => {
   return { path: `/uploads/${name}` };
 }, A);
 
-const SETTING_KEYS = ['delivery_inside', 'delivery_outside', 'free_delivery_over', 'announcement', 'whatsapp', 'contact_phone', 'contact_email', 'bkash_number', 'nagad_number', 'facebook_url'];
+const SETTING_KEYS = ['delivery_inside', 'delivery_outside', 'free_delivery_over', 'announcement', 'whatsapp', 'contact_phone', 'contact_email', 'bkash_number', 'nagad_number', 'facebook_url', 'cod_enabled'];
 route('GET', /^\/api\/admin\/settings$/, async () => getSettings(), A);
 route('PUT', /^\/api\/admin\/settings$/, async (req) => {
   const b = await readBody(req);
@@ -620,6 +632,7 @@ route('PUT', /^\/api\/admin\/settings$/, async (req) => {
       const n = int(v); if (!(n >= 0)) throw new HttpError(422, 'Delivery charges must be 0 or more.'); v = String(n);
     }
     if (k === 'facebook_url' && v && !/^https:\/\//.test(v)) throw new HttpError(422, 'Facebook link must start with https://');
+    if (k === 'cod_enabled') v = v === '0' ? '0' : '1';
     updates.push([k, v]);
   }
   for (const [k, v] of updates) await db.run('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value', [k, v]);

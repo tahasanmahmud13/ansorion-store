@@ -35,11 +35,14 @@ function slip(o, store) {
   const items = o.items || [];
   const shown = items.length > MAX_ROWS ? items.slice(0, MAX_ROWS - 1) : items;
   const rest = items.slice(shown.length);
-  const cod = /cash/i.test(o.payment_method);
+  const paid = Number(o.paid_amount) || 0;
+  const due = Math.max(0, o.total - paid);
+  const advDelivery = paid > 0 && paid === o.delivery_charge && due > 0; // only the delivery charge was paid first
   const contact = [store.phone, store.email].filter(Boolean).map(esc).join(' · ');
   return `<section class="slip${items.length > 3 ? ' tight' : ''}">
     <div class="top">
-      <div class="brand"><img src="${LOGO}" alt="ANSORION" width="87" height="40"><small>Essentials, aligned.<br>ansorion.vercel.app${contact ? '<br>' + contact : ''}</small></div>
+      <div class="brandcol"><div class="brand"><img src="${LOGO}" alt="ANSORION" width="87" height="40"><small>Essentials, aligned.<br>ansorion.vercel.app${contact ? '<br>' + contact : ''}</small></div>
+        <div class="parcel">Parcel ID: ${o.parcel_id ? `<b>${esc(o.parcel_id)}</b>` : '<span class="blank-line"></span>'}</div></div>
       <div class="inv"><h2>INVOICE</h2><div class="no">${esc(o.order_no)}</div><div class="dt">${date(o.created_at)}</div></div>
     </div>
     <div class="mid">
@@ -59,9 +62,10 @@ function slip(o, store) {
       <div class="note"><b>Thank you for shopping with ANSORION.</b><br>Check your parcel in front of the rider. Wrong size? Exchange within 3 days of delivery.</div>
       <div class="tot">
         <div><span>Subtotal (${items.reduce((a, i) => a + i.qty, 0)} pcs)</span><span>${tk(o.subtotal)}</span></div>
-        <div><span>Delivery</span><span>${o.delivery_charge ? tk(o.delivery_charge) : 'Free'}</span></div>
-        ${cod ? `<div class="collect"><span>Total · collect on delivery</span><span>${tk(o.total)}</span></div>`
-          : `<div class="collect paid"><span>Total · paid by ${esc(o.payment_method)}</span><span>${tk(o.total)}</span></div>`}
+        <div><span>Delivery${advDelivery ? ' <em>· paid in advance</em>' : ''}</span><span>${o.delivery_charge ? tk(o.delivery_charge) : 'Free'}</span></div>
+        ${paid > 0 && !advDelivery && due > 0 ? `<div><span>Total ${tk(o.total)} · paid in advance</span><span>− ${tk(paid)}</span></div>` : ''}
+        ${due > 0 ? `<div class="collect"><span>Collect on delivery</span><span>${tk(due)}</span></div>`
+          : `<div class="collect paid"><span>Paid in full · collect</span><span>${tk(0)}</span></div>`}
       </div>
     </div>
   </section>`;

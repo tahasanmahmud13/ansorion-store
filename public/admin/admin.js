@@ -120,7 +120,7 @@ views.orders = async () => {
     $('#otable').innerHTML = list.length ? `<table class="t"><thead><tr><th class="ck"><input type="checkbox" id="ckAll" aria-label="Select all orders in this list"></th><th>Order</th><th>Customer</th><th>Items</th><th class="r">Total</th><th>Payment</th><th>Status</th></tr></thead><tbody>
       ${list.map((o) => `<tr data-id="${o.id}">
         <td class="ck"><input type="checkbox" data-pick="${o.id}" aria-label="Select ${esc(o.order_no)}" ${picked.has(o.id) ? 'checked' : ''}></td>
-        <td><b>${esc(o.order_no)}</b><div class="muted small">${when(o.created_at)}</div></td>
+        <td><b>${esc(o.order_no)}</b><div class="muted small">${when(o.created_at)}</div>${o.parcel_id ? `<div class="small">Parcel ${esc(o.parcel_id)}</div>` : ''}</td>
         <td data-l="Customer"><b>${esc(o.customer_name)}</b><div class="muted small">${esc(o.phone)} · ${esc(o.city)}</div></td>
         <td class="hide-m"><span class="sumtxt">${esc(o.summary)}</span><div class="muted small">${o.item_count} pcs</div></td>
         <td class="r num" data-l="Total"><b>${tk(o.total)}</b></td>
@@ -173,15 +173,18 @@ async function openOrder(id) {
         <dt>Address</dt><dd>${esc(o.address)}</dd>
         <dt>City</dt><dd>${esc(o.city)} · ${o.zone === 'inside' ? 'Inside Dhaka' : 'Outside Dhaka'}</dd>
         ${o.note ? `<dt>Customer note</dt><dd>${esc(o.note)}</dd>` : ''}
-        <dt>Payment</dt><dd>${esc(o.payment_method)}${o.payment_ref ? ` · TrxID <b>${esc(o.payment_ref)}</b>` : ''}</dd>
+        <dt>Payment</dt><dd>${esc(o.payment_method)}${o.payment_ref ? ` · TrxID <b>${esc(o.payment_ref)}</b>` : ''}${o.paid_amount > 0 && o.paid_amount < o.total ? ' · delivery charge paid first' : ''}</dd>
+        ${o.parcel_id ? `<dt>Parcel ID</dt><dd><b>${esc(o.parcel_id)}</b></dd>` : ''}
       </dl></div>
     <div><div class="sec-t" style="margin-bottom:10px">Items</div><div class="items">
       ${o.items.map((it) => `<div class="item"><img class="${imgCls(it.image)}" src="${esc(it.image)}" alt=""><div><b>${esc(it.name)}</b><div class="muted small">Size ${esc(it.size)} · ${it.qty} × ${tk(it.unit_price)}</div></div><b class="num">${tk(it.line_total)}</b></div>`).join('')}
     </div></div>
-    <div class="totals"><div><span class="muted">Subtotal</span><span>${tk(o.subtotal)}</span></div><div><span class="muted">Delivery</span><span>${tk(o.delivery_charge)}</span></div><div class="grand"><span>Total to collect</span><span>${tk(o.total)}</span></div></div>
+    <div class="totals"><div><span class="muted">Subtotal</span><span>${tk(o.subtotal)}</span></div><div><span class="muted">Delivery</span><span>${tk(o.delivery_charge)}</span></div><div><span class="muted">Total</span><span>${tk(o.total)}</span></div>${o.paid_amount ? `<div><span class="muted">Paid in advance</span><span>− ${tk(o.paid_amount)}</span></div>` : ''}<div class="grand"><span>Collect on delivery</span><span>${tk(o.total - o.paid_amount)}</span></div></div>
     <form id="ostat" class="card no-print" style="padding:16px;display:flex;flex-direction:column;gap:12px">
       <div class="sec-t">Update order</div>
       <label class="fld"><span>Status</span><select class="in" name="status">${STATUSES.map((s) => `<option ${s === o.status ? 'selected' : ''}>${s}</option>`).join('')}</select></label>
+      <div class="g2"><label class="fld"><span>Parcel ID <small>(courier tracking, printed on the invoice)</small></span><input class="in" name="parcel_id" value="${esc(o.parcel_id || '')}" placeholder="e.g. WZNSFDO3" autocomplete="off"></label>
+        <label class="fld"><span>Paid in advance (৳) <small>(bKash/Nagad received)</small></span><input class="in" name="paid_amount" inputmode="numeric" value="${o.paid_amount || 0}"></label></div>
       <label class="fld"><span>Private note <small>(only admins see this)</small></span><textarea class="in" name="admin_note" placeholder="e.g. Called at 3pm, confirmed. Courier: Pathao #12345">${esc(o.admin_note)}</textarea></label>
       <p class="muted small">Setting an order to Cancelled puts its items back in stock.</p>
       <div class="actions"><button class="b primary" type="submit">Save changes</button><button class="b danger" type="button" id="odel">Delete order</button></div>
@@ -191,7 +194,7 @@ async function openOrder(id) {
   $('#ostat', m.el).addEventListener('submit', async (e) => {
     e.preventDefault();
     const f = new FormData(e.target);
-    try { await api('/api/admin/orders/' + id, { method: 'PATCH', body: JSON.stringify({ status: f.get('status'), admin_note: f.get('admin_note') }) }); toast('Order updated'); m.close(); poll(); if (views[current]) views[current](); }
+    try { await api('/api/admin/orders/' + id, { method: 'PATCH', body: JSON.stringify({ status: f.get('status'), admin_note: f.get('admin_note'), parcel_id: f.get('parcel_id'), paid_amount: f.get('paid_amount') }) }); toast('Order updated'); m.close(); poll(); if (views[current]) views[current](); }
     catch (err) { toast(err.message); }
   });
   let armed = false;
@@ -325,7 +328,12 @@ views.settings = async () => {
         ${f('announcement', 'Top banner text', '', 'leave empty to hide')}
         <div class="g2">${f('contact_phone', 'Contact phone')}${f('contact_email', 'Contact email', 'type="email"')}</div>
         <div class="g2">${f('whatsapp', 'WhatsApp number', 'placeholder="01XXXXXXXXX"', 'shows the chat button')}${f('facebook_url', 'Facebook page link', 'placeholder="https://facebook.com/…"')}</div>
-        <h2 style="font-size:16px;margin-top:6px">Mobile payment</h2>
+        <h2 style="font-size:16px;margin-top:6px">Payment</h2>
+        <label class="fld"><span>Cash on delivery</span><select class="in" name="cod_enabled">
+          <option value="1" ${s.cod_enabled !== '0' ? 'selected' : ''}>On: customers can pay everything on delivery</option>
+          <option value="0" ${s.cod_enabled === '0' ? 'selected' : ''}>Off: delivery charge must be paid first (bKash / Nagad)</option>
+        </select></label>
+        <p class="muted small" style="margin-top:-6px">When off, checkout tells customers "অর্ডারটি কনফার্ম করার জন্য ডেলিভারি চার্জ আগে দিতে হবে" and asks for the bKash/Nagad transaction ID. They pay the rest on delivery.</p>
         <div class="g2">${f('bkash_number', 'bKash number', '', 'shown at checkout')}${f('nagad_number', 'Nagad number', '', 'shown at checkout')}</div>
         <div class="msg" id="smsg" hidden></div>
         <div><button class="b primary" type="submit">Save settings</button></div>

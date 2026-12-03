@@ -428,3 +428,10 @@ body::before{content:"";position:fixed;inset:0 0 auto;height:env(safe-area-inset
 .my-order .srow.total{border-top:1px solid var(--line);padding-top:10px}
 .co-acc{padding:12px 14px;border-radius:8px;background:var(--mist);font-size:14px;color:var(--muted)}
 .co-acc a{color:var(--ink);font-weight:700}
+
+/* checkout: delivery charge in advance (when cash on delivery is off) */
+.adv-notice{display:flex;flex-direction:column;gap:6px;padding:14px 16px;border-radius:10px;background:var(--warn-bg);border:1px solid #EFD9AE;color:#6B4A10;font-size:14px;margin-bottom:12px}
+.adv-notice b{font-size:15.5px;line-height:1.5;color:#5A3D08}
+.pay-amt{display:grid;gap:8px}
+.pay-amt .choice{background:#fff;padding:11px 13px}
+.paid-line{color:var(--ok);font-weight:700}
